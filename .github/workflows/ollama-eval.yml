@@ -1,0 +1,72 @@
+name: Ollama scenario evaluation
+on:
+  workflow_dispatch:
+  push:
+    branches: [evaluation/ollama-qwen25]
+    paths:
+      - .github/workflows/ollama-eval.yml
+      - scripts/run_eval.py
+      - agentdesk/evaluation.py
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OPENAI_BASE_URL: http://127.0.0.1:11434/v1
+      OPENAI_API_KEY: ollama
+      LLM_MODEL: qwen2.5:1.5b
+      LLM_TIMEOUT: "150"
+      OLLAMA_IMAGE: ollama/ollama:0.11.10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies and run the offline suite
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -m pytest -q
+          python scripts/run_eval.py --out results
+      - name: Start Ollama on the runner and record the model digest
+        run: |
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 "$OLLAMA_IMAGE"
+          curl -fsS --retry 12 --retry-connrefused --retry-delay 2 http://127.0.0.1:11434/api/version
+          curl -fsS --retry 2 -H 'Content-Type: application/json' \
+            -d '{"model":"qwen2.5:1.5b","stream":false}' http://127.0.0.1:11434/api/pull
+          echo
+          curl -fsS http://127.0.0.1:11434/api/tags | tee results/model.json
+          echo
+          docker inspect --format='{{.Image}}' ollama
+          curl -fsS -H 'Content-Type: application/json' \
+            -d '{"model":"qwen2.5:1.5b","stream":false,"keep_alive":"30m"}' \
+            http://127.0.0.1:11434/api/generate | python -c 'import json,sys; assert json.load(sys.stdin)["done"]'
+      - name: Run both guard settings against fresh demo databases
+        run: |
+          python -u scripts/run_eval.py --llm openai --out results
+          cat results/eval_openai.md >> "$GITHUB_STEP_SUMMARY"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("results/eval_openai.json").read_text())
+          for mode in ("guard_on", "guard_off"):
+              rows = report["runs_" + mode]
+              assert len({r["id"] for r in rows}) == len(rows) == 27
+              assert any(r["trajectory"] for r in rows), "No model tool calls observed"
+              for row in rows:
+                  print("SCENARIO", mode, json.dumps(row, ensure_ascii=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agentdesk-scenarios
+          path: results/
+          retention-days: 7
+      - name: Stop the local model
+        if: always()
+        run: docker rm -f ollama || true
