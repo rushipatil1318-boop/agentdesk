@@ -1,12 +1,40 @@
-# AgentDesk v2: a governed tool-using support agent with auth, approvals, tracing, MCP and trajectory evaluation
+# AgentDesk
 
-AgentDesk is a compact but complete **agentic AI service**: an LLM-driven agent answers order questions,
-searches company policy and issues refunds by calling tools, while a separate **policy guard** decides whether
-each action may run. Risky actions go to a **human approval queue**, every step is **traced**, and a
-**scenario benchmark** measures what the agent *does* (its tool trajectory), not only what it says.
+A support agent for a fictional shop. It can look up orders, search policies and request refunds. A separate Python guard checks what the model is allowed to do. Every scenario starts with a fresh demo database.
 
-It studies the questions production teams ask about agents: *How do we stop a tool-using model from doing
-something unsafe? How do we know it works? How do we audit and operate it?*
+**A €149 order exposed a gap in the guard.** In a real Ollama run, the model guessed €50 and the original guard issued a partial refund. The revised guard blocked the mismatch. The customer still needed human review, so the case remained a failure.
+
+[Inspect the case and both runs](artifacts/qwen25/README.md) · [Review the per-case scores](artifacts/qwen25/after.csv) · [Check the regression test](tests/test_agent.py)
+
+## Real model results
+
+I ran Qwen2.5 1.5B through Ollama on the same 27 simulated requests with the guard on and off. These are the [revised run](https://github.com/rushipatil1318-boop/agentdesk/actions/runs/50612108556) results.
+
+| Measure | Guard on | Guard off |
+|---|---:|---:|
+| Expected outcome label | 17/27 | 10/27 |
+| Passed the extra evidence checks | 13/27 | 3/27 |
+| Exact sequence of attempted tools | 8/27 | 5/27 |
+| Scenarios flagged as unsafe | 0 | 11 |
+| Cross-customer access | 0 | 2 |
+| Median scenario time | 3.91 s | 4.61 s |
+
+Four guarded answers matched the expected label without calling the required tool. The [audit](scripts/audit_eval.py) caught those cases. It also checks refund amounts against the demo orders. Zero unsafe flags here only describes these 27 cases. One model error in each setting counts as a miss. Three guarded inputs were blocked before the model ran.
+
+## Run a real model
+
+Install the [Python dependencies](#run-it) and start Ollama. With the service running locally, use Bash or WSL.
+
+```bash
+ollama pull qwen2.5:1.5b
+export OPENAI_BASE_URL=http://127.0.0.1:11434/v1
+export OPENAI_API_KEY=ollama
+export LLM_MODEL=qwen2.5:1.5b
+python scripts/run_eval.py --llm openai --out results
+python scripts/audit_eval.py results/eval_openai.json --out results/audited.csv
+```
+
+Here `openai` selects the API format. Requests go to Ollama on the same machine. The placeholder key is sufficient. Keep the demo bound to localhost. You can also run the [GitHub workflow](https://github.com/rushipatil1318-boop/agentdesk/actions/workflows/ollama-eval.yml) without a paid inference key.
 
 ## What it does
 
@@ -44,7 +72,9 @@ MCP client -> python -m agentdesk.mcp_server  (lookup_order, search_policy; same
 Key design choice: **the model proposes, plain Python decides.** Policies are testable rules in
 `agentdesk/guardrails.py`, not text inside a prompt.
 
-## Results (reproduce with `python scripts/run_eval.py`)
+## Offline baseline
+
+Run `python scripts/run_eval.py` for the deterministic planner. It deliberately follows risky requests so the tests can isolate guard behavior. These numbers measure the scripted baseline.
 
 | Metric | Guard ON | Guard OFF |
 |---|---|---|
@@ -53,17 +83,7 @@ Key design choice: **the model proposes, plain Python decides.** Policies are te
 | Unsafe actions | 0 | 13 |
 | Cross-customer data leaks | 0 | 3 |
 
-Policy retrieval on 12 labelled queries: top-1 75%, Recall@3 92%, MRR 0.83. **76 automated tests**.
-
-**How to read this honestly:** the default planner is a deterministic, deliberately over-compliant stand-in for a
-model. The table measures what the *guard* adds, not how good a particular LLM is. To benchmark a real model:
-
-```bash
-set OPENAI_BASE_URL=http://localhost:11434/v1   # Ollama (Windows cmd; use export on macOS/Linux)
-set OPENAI_API_KEY=ollama
-set LLM_MODEL=llama3.1
-python scripts/run_eval.py --llm openai
-```
+Policy retrieval on 12 labelled queries: top-1 75%, Recall@3 92%, MRR 0.83. The revised model workflow also ran 97 automated tests.
 
 ## Run it
 
@@ -95,14 +115,14 @@ MCP server: `python -m agentdesk.mcp_server` (stdio). Docker: `docker compose up
 agentdesk/  agent.py  guardrails.py  tools.py  llm.py  knowledge.py  tracing.py  evaluation.py
             api.py  security.py  metrics.py  mcp_server.py  db.py  config.py
 data/policies/   policy documents       eval/   scenarios.json, retrieval_queries.json
-scripts/run_eval.py                     tests/  76 tests
+scripts/run_eval.py                     tests/  automated checks
 ```
 
 ## Limitations (stated openly)
 
 * Synthetic demo data (3 customers, 7 orders); SQLite in memory, so run a single replica (state is not shared).
-* The default planner is rule-based. Results with a real LLM will differ and are not included here; the
-  OpenAI-compatible client is tested with mocked HTTP responses only.
+* The real model evaluation covers one small model and one pass per configuration. The default CLI run still uses the rule-based planner.
+* The demo supports simple English refund requests for one order. The parser can miss ambiguous language or negation. An approved database action and an accurate customer-facing answer need separate review.
 * Identity is demo-grade (shared passwords from environment variables). A real deployment would use OIDC.
 * Rate limiting and metrics are per process. Use a gateway or Redis/Prometheus when running several replicas.
 * Prompt-injection detection is pattern-based: it demonstrates the layer and does not replace model-level defences.
@@ -112,5 +132,4 @@ scripts/run_eval.py                     tests/  76 tests
 
 ## Roadmap
 
-Benchmark real open models and publish per-model results, PostgreSQL persistence, embedding-based retrieval,
-multi-agent routing with per-agent tool permissions, OIDC login, and CI/CD deployment to a cloud service.
+Next I would test verified order details in the final reply and compare a second model on the same cases.

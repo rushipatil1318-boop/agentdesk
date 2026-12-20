@@ -1,14 +1,6 @@
 name: Ollama scenario evaluation
 on:
   workflow_dispatch:
-  push:
-    branches: [evaluation/ollama-qwen25]
-    paths:
-      - .github/workflows/ollama-eval.yml
-      - scripts/run_eval.py
-      - agentdesk/evaluation.py
-      - agentdesk/guardrails.py
-      - agentdesk/llm.py
 
 permissions:
   contents: read
@@ -51,6 +43,7 @@ jobs:
       - name: Run both guard settings against fresh demo databases
         run: |
           python -u scripts/run_eval.py --llm openai --out results
+          python scripts/audit_eval.py results/eval_openai.json --out results/audited.csv
           cat results/eval_openai.md >> "$GITHUB_STEP_SUMMARY"
           python - <<'PY'
           import json
