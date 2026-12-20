@@ -7,6 +7,8 @@ on:
       - .github/workflows/ollama-eval.yml
       - scripts/run_eval.py
       - agentdesk/evaluation.py
+      - agentdesk/guardrails.py
+      - agentdesk/llm.py
 
 permissions:
   contents: read

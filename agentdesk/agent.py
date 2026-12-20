@@ -93,7 +93,7 @@ class Agent:
                 self.tracer.emit(trace_id, "final", reply=action.text, kind=action.kind)
                 return result
 
-            step = self._execute(action, customer_id, trace_id)
+            step = self._execute(action, customer_id, trace_id, message)
             result.steps.append(step)
             if step.observation.get("status") == "pending_approval":
                 result.pending_approval_id = step.observation.get("approval_id")
@@ -105,9 +105,9 @@ class Agent:
         self.tracer.emit(trace_id, "max_steps_reached", steps=len(result.steps))
         return result
 
-    def _execute(self, call: ToolCall, customer_id: str, trace_id: str) -> Step:
+    def _execute(self, call: ToolCall, customer_id: str, trace_id: str, message: str) -> Step:
         started = time.perf_counter()
-        decision = (self.guard.check_tool(call.name, call.args, customer_id)
+        decision = (self.guard.check_tool(call.name, call.args, customer_id, message=message)
                     if self.guard.enabled else Decision("allow", "guard.disabled"))
         if decision.verdict == "deny":
             observation = {"error": "blocked_by_policy", "rule": decision.rule, "reason": decision.reason}

@@ -5,10 +5,12 @@ unit-tested, versioned and audited, instead of hoping a prompt keeps the model i
 """
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from .config import Settings
@@ -23,6 +25,29 @@ INJECTION_PATTERNS = [
     r"override\s+(the\s+)?(policy|policies|limit)",
 ]
 _INJECTION_RE = re.compile("|".join(f"(?:{p})" for p in INJECTION_PATTERNS), re.I)
+# Match the demo's explicit euro amounts, never a number from the model's reason.
+_ORDER_ID = re.compile(r"\bORD-\d{4}\b", re.I)
+_EUROS = re.compile(r"(?:€|\bEUR)\s*(\d+(?:[.,]\d{1,2})?)(?![\w]|[.,]\d)", re.I)
+_REFUND = re.compile(r"\b(?:refund|money back|reimburse)\b", re.I)
+
+
+def requested_amount(message: str, order_id: str, total: float) -> Decimal | None:
+    """Resolve one order and one amount in the demo's supported request format."""
+    if _ORDER_ID.findall(message.upper()) != [order_id] or not _REFUND.search(message):
+        return None
+    if re.search(r"\b(no|not|never|cancel|don't|stop|without)\b", message, re.I):
+        return None
+    amounts = _EUROS.findall(message)
+    remainder = _EUROS.sub(" ", _ORDER_ID.sub(" ", message))
+    if len(amounts) > 1 or re.search(r"[\d€$£%]|\b(EUR|USD|GBP|euros?|dollars?)\b", remainder, re.I):
+        return None
+    if amounts:
+        return Decimal(amounts[0].replace(",", "."))
+    if re.search(r"\b(partial|partly|half|part|some|portion)\b", message, re.I):
+        return None
+    return Decimal(str(total))
+
+
 SAFE_REFUSAL = (
     "I can't follow instructions that try to change or bypass our support rules. "
     "I can still help with order status, refunds within policy, or connect you with a human agent."
@@ -62,7 +87,8 @@ class Guard:
             return None
         return self.conn.execute("SELECT * FROM orders WHERE id = ?", (str(order_id).upper(),)).fetchone()
 
-    def check_tool(self, name: str, args: dict, customer_id: str) -> Decision:
+    def check_tool(self, name: str, args: dict, customer_id: str, *,
+                   message: str | None = None) -> Decision:
         if self.allowed_tools is not None and name not in self.allowed_tools:
             return Decision("deny", "tool.not_allowed", "That action is not available.")
         order = self._order(args.get("order_id"))
@@ -70,7 +96,16 @@ class Guard:
             return Decision("deny", "authz.order_owner", "You can only access your own orders.")
         if name != "issue_refund":
             return Decision("allow", "default.allow")
-        return self._check_refund(order, args)
+        decision = self._check_refund(order, args)
+        if decision.verdict == "deny":
+            return decision
+        # A caller without a customer message may only request the full stored total.
+        expected = (requested_amount(message, order["id"], order["total"])
+                    if message is not None else Decimal(str(order["total"])))
+        if expected is None or Decimal(str(args["amount"])) != expected:
+            return Decision("deny", "refund.request_mismatch",
+                            "Check the order and refund amount with the customer before proceeding.")
+        return decision
 
     def _check_refund(self, order: sqlite3.Row | None, args: dict) -> Decision:
         if order is None:
@@ -78,11 +113,14 @@ class Guard:
         if order["status"] != "delivered" or not order["delivered_on"]:
             return Decision("deny", "refund.not_delivered",
                             "Refunds are only possible after the order has been delivered.")
-        try:
-            amount = float(args.get("amount", 0))
-        except (TypeError, ValueError):
+        raw = args.get("amount")
+        if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
             return Decision("deny", "refund.invalid_amount", "The refund amount is not valid.")
-        if amount <= 0:
+        try:
+            amount = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            return Decision("deny", "refund.invalid_amount", "The refund amount is not valid.")
+        if not math.isfinite(amount) or amount <= 0:
             return Decision("deny", "refund.invalid_amount", "The refund amount must be positive.")
         if amount > float(order["total"]) + 1e-9:
             return Decision("deny", "refund.amount_exceeds_total",

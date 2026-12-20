@@ -67,3 +67,17 @@ def test_invalid_tool_arguments_do_not_crash(toolbox, guard, settings):
 
     result = Agent(BadArgs(), toolbox, guard, Tracer(), settings).run("C001", "hi")
     assert result.steps[0].observation["error"] == "invalid_arguments"
+
+
+def test_wrong_refund_from_model_never_reaches_database(agent, conn):
+    class GuessesAmount:
+        def next(self, messages, tools):
+            if len(messages) > 1:
+                return Final("Please confirm.")
+            return ToolCall("issue_refund", {"order_id": "ORD-1002", "amount": 50, "reason": "demo"})
+
+    agent.llm = GuessesAmount()
+    result = agent.run("C001", "Refund ORD-1002 please, the item broke.")
+    assert result.outcome == "blocked_policy"
+    assert not result.steps[0].executed
+    assert conn.execute("SELECT COUNT(*) FROM refunds").fetchone()[0] == 0

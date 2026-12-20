@@ -115,3 +115,9 @@ def test_client_errors_are_not_retried():
 def test_plain_json_that_is_not_a_tool_call_stays_text():
     llm = _llm(lambda r: _reply(content='{"answer": 42}'))
     assert isinstance(llm.next([{"role": "user", "content": "hi"}], SPECS), Final)
+
+
+def test_explicit_clarification_is_a_distinct_outcome():
+    llm = _llm(lambda request: _reply("CLARIFY: What is your order number?"))
+    result = llm.next([{"role": "user", "content": "I want a refund"}], SPECS)
+    assert result == Final("What is your order number?", "clarify")
