@@ -9,7 +9,9 @@ import time
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
@@ -176,6 +178,15 @@ def create_app(llm: LLM | None = None, guard_enabled: bool = True, db_path: str 
     @app.get("/metrics", response_class=PlainTextResponse)
     def prometheus(_: Claims = Depends(reviewer_user)) -> str:
         return metrics.render_prometheus()
+
+    # Angular reviewer console (frontend/). Served only when the build output exists, so the API
+    # still runs on its own in tests and in images built without the frontend stage.
+    console_dir = Path(os.getenv("CONSOLE_DIR", Path(__file__).resolve().parent.parent / "frontend" / "dist" / "console" / "browser"))
+    if console_dir.is_dir():
+        @app.get("/console", include_in_schema=False)
+        def console_root() -> RedirectResponse:
+            return RedirectResponse("/console/")
+        app.mount("/console/", StaticFiles(directory=console_dir, html=True), name="console")
 
     return app
 

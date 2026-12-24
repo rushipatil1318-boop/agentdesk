@@ -109,9 +109,25 @@ Before exposing it publicly set `JWT_SECRET` (32+ characters), `DEMO_CUSTOMER_PA
 
 MCP server: `python -m agentdesk.mcp_server` (stdio). Docker: `docker compose up --build` (needs the variables above).
 
+## Reviewer console (Angular)
+
+`frontend/` holds a small Angular 19 app that the API serves at `/console/`:
+
+* **Customer view:** chat with the agent and see each tool call with the guard's verdict (allow, deny, require approval).
+* **Reviewer view:** approve or reject pending refunds and watch request count and p50/p95 latency from `/stats`.
+
+```bash
+cd frontend && npm ci && npx ng build --base-href /console/ && cd ..
+uvicorn agentdesk.api:app --reload      # then open http://127.0.0.1:8000/console/
+```
+
+The Docker image builds the console in a Node stage and copies it into the Python image. The token is kept in memory
+only, so a page reload logs you out. If the build output is missing, the API runs without the console.
+
 ## Project layout
 
 ```
+frontend/   Angular reviewer console (src/app: api.service.ts, app.component.*)
 agentdesk/  agent.py  guardrails.py  tools.py  llm.py  knowledge.py  tracing.py  evaluation.py
             api.py  security.py  metrics.py  mcp_server.py  db.py  config.py
 data/policies/   policy documents       eval/   scenarios.json, retrieval_queries.json

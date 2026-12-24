@@ -1,0 +1,81 @@
+<header>
+  <h1>AgentDesk Console</h1>
+  @if (api.role()) {
+    <span class="who">{{ api.user() }} ({{ api.role() }})</span>
+    <button class="link" (click)="logout()">Log out</button>
+  }
+</header>
+
+@if (!api.role()) {
+  <form class="card login" (ngSubmit)="login()">
+    <h2>Sign in</h2>
+    <p class="hint">Customers use their customer ID (e.g. C001). Reviewers use the reviewer account.</p>
+    <label>Username <input name="u" [(ngModel)]="username" autocomplete="username" required></label>
+    <label>Password <input name="p" type="password" [(ngModel)]="password" autocomplete="current-password" required></label>
+    <button type="submit">Sign in</button>
+    @if (loginError()) { <p class="error">{{ loginError() }}</p> }
+  </form>
+}
+
+@if (api.role() === 'customer') {
+  <section class="card chat">
+    <h2>Ask the support agent</h2>
+    <div class="log">
+      @for (t of turns(); track $index) {
+        <div class="turn" [class.you]="t.who === 'you'">
+          <p>{{ t.text }}</p>
+          @if (t.reply?.steps?.length) {
+            <ul class="steps">
+              @for (s of t.reply!.steps; track $index) {
+                <li [class]="s.verdict"><code>{{ s.tool }}</code> {{ s.verdict }}@if (s.rule) { <span> · {{ s.rule }}</span> }</li>
+              }
+            </ul>
+          }
+          @if (t.reply?.pending_approval_id) { <p class="hint">Sent to a reviewer (refund #{{ t.reply!.pending_approval_id }}).</p> }
+        </div>
+      } @empty {
+        <p class="hint">Try: "Where is my order ORD-1001?" or "Please refund ORD-1001, it arrived broken."</p>
+      }
+    </div>
+    <form class="row" (ngSubmit)="send()">
+      <input name="m" [(ngModel)]="message" placeholder="Type your message" maxlength="1000" [disabled]="sending()">
+      <button type="submit" [disabled]="sending() || !message.trim()">{{ sending() ? '…' : 'Send' }}</button>
+    </form>
+  </section>
+}
+
+@if (api.role() === 'reviewer') {
+  <section class="grid">
+    <div class="card">
+      <div class="row between"><h2>Refunds waiting for approval</h2><button class="link" (click)="refresh()">Refresh</button></div>
+      @if (notice()) { <p class="notice">{{ notice() }}</p> }
+      <table>
+        <thead><tr><th>#</th><th>Order</th><th>Amount</th><th>Reason</th><th></th></tr></thead>
+        <tbody>
+          @for (a of pending(); track a.id) {
+            <tr>
+              <td>{{ a.id }}</td><td>{{ a.order_id }}</td><td>{{ a.amount | number:'1.2-2' }} €</td><td>{{ a.reason }}</td>
+              <td class="actions">
+                <button (click)="decide(a, 'approve')" [disabled]="busyId() === a.id">Approve</button>
+                <button class="ghost" (click)="decide(a, 'reject')" [disabled]="busyId() === a.id">Reject</button>
+              </td>
+            </tr>
+          } @empty { <tr><td colspan="5" class="hint">No refunds are waiting.</td></tr> }
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h2>Service health</h2>
+      @if (stats(); as s) {
+        <div class="kpis">
+          <div><b>{{ s.latency_ms.count }}</b><span>chat requests</span></div>
+          <div><b>{{ s.latency_ms.p50 === null ? '–' : (s.latency_ms.p50 | number:'1.0-0') + ' ms' }}</b><span>p50 latency</span></div>
+          <div><b>{{ s.latency_ms.p95 === null ? '–' : (s.latency_ms.p95 | number:'1.0-0') + ' ms' }}</b><span>p95 latency</span></div>
+        </div>
+        <table class="small">
+          @for (c of counters(); track c[0]) { <tr><td><code>{{ c[0] }}</code></td><td>{{ c[1] }}</td></tr> }
+        </table>
+      } @else { <p class="hint">Loading…</p> }
+    </div>
+  </section>
+}
